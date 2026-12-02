@@ -86,3 +86,73 @@ asserções com `toBe`; há valores-limite e casos inválidos; nomes `it` em por
 | Regra | Comportamento especificado | Comportamento observado | Teste que evidencia |
 |-------|----------------------------|-------------------------|---------------------|
 | RN01 | `PENDING` → `CANCELLED` é permitido ("uma tarefa pendente pode ser cancelada antes de ser iniciada"): retorna `true` | retorna `false` | `canTransition > permite cancelar uma tarefa pendente (PENDING → CANCELLED)` (`it.fails`) |
+
+---
+
+# Aula 11 — Testes unitários do frontend
+
+**Ferramenta de IA utilizada:** Claude Code
+**Unidade testada:** `frontend/src/components/Users.tsx` — RF01, RF02, RF04, RF05, RF06 e RF07 (RF03 é o teste de referência)
+
+## 1. Tabela de casos (elaborada antes de usar a IA)
+
+| # | Requisito | Preparação (mock) | Ação do usuário | Resultado esperado |
+|---|-----------|-------------------|-----------------|--------------------|
+| 1 | RF01 | `api.get` não responde (promessa pendente) | — | Texto "Carregando usuários..." visível |
+| 2 | RF01 | `api.get` devolve lista com Ana | — | Após o carregamento, "Carregando usuários..." não aparece |
+| 3 | RF02 | `api.get` devolve Ana (2 tarefas), Bruno (1), Carla (0) | — | Linha de Ana: nome, email e `2` (partição) |
+| 4 | RF02 | idem | — | Linha de Bruno: nome, email e `1` (valor-limite) |
+| 5 | RF02 | idem | — | Linha de Carla: nome, email e `0` (valor-limite: sem tarefas) |
+| 6 | RF04 | `api.get` devolve lista vazia | — (não clicar) | Formulário não exibido (sem campo Nome nem botão "Criar") |
+| 7 | RF04 | `api.get` devolve lista vazia | Clicar em "Adicionar Usuário" | Campos Nome e Email e botão "Criar" visíveis |
+| 8 | RF05 | `api.get` devolve lista vazia | Abrir, digitar Nome e Email, clicar em "Cancelar" | Formulário fechado |
+| 9 | RF05 | `api.get` devolve lista vazia | Abrir, digitar, "Cancelar", abrir de novo | Campos Nome e Email vazios |
+| 10 | RF06 | `api.get` devolve Ana e Bruno | Clicar em "Editar" na linha de Bruno | Nome = "Bruno Lima", Email = "bruno@email.com", botão "Atualizar" (sem "Criar") |
+| 11 | RF07 | `api.get` devolve lista vazia | Abrir, digitar no campo localizado pelo rótulo "Nome" | Campo contém o texto digitado |
+| 12 | RF07 | `api.get` devolve lista vazia | Abrir, digitar no campo localizado pelo rótulo "Email" | Campo contém o texto digitado |
+
+## 2. Prompt utilizado
+
+```
+Contexto: componente frontend/src/components/Users.tsx, requisitos RF01, RF02, RF04,
+RF05, RF06 e RF07 de docs/especificacao.md (RF03 já tem o teste de referência).
+Tarefa: escreva testes em frontend/tests/unit/Users.test.tsx.
+Casos obrigatórios (definidos por mim): a tabela de casos da seção 1 (Aula 11) deste
+relatório (12 casos: preparação/mock, ação do usuário e resultado esperado).
+Restrições: siga o AGENTS.md. Use getByRole ou getByLabelText e userEvent; mocks com
+vi.spyOn(api, 'get'). Não altere src/. Se algum teste não puder passar sem alterar src/,
+interrompa e explique o motivo.
+Saída: execute npm test e relacione cada teste a uma linha da tabela.
+```
+
+## 3. Revisão do teste gerado
+
+| Problema encontrado no teste gerado | Ajuste solicitado ou realizado |
+|-------------------------------------|--------------------------------|
+| Na primeira execução, 9 de 12 testes falharam com "Found multiple elements": o projeto não habilita `globals` no Vitest, então a Testing Library não desmonta o componente após cada teste e os `render` se acumulavam no DOM. O problema era do teste, não do componente. | Adicionado `afterEach(cleanup)` no arquivo de teste. Nenhum valor esperado foi alterado. |
+
+Sinais de alerta verificados: sem `container.querySelector`, sem `fireEvent`, sem `data-testid`,
+sem verificação de estado interno (`showForm`), sem snapshot e sem `setTimeout`/espera fixa
+(`findBy...` para as atualizações assíncronas). `git status` sem alterações em `src/`.
+
+## 4. Resultados
+
+- Testes criados: 12 | aprovados: 12 | reprovados: 0 (com o teste de referência RF03: 13 aprovados)
+- Cobertura de linhas da unidade: 66,66 % de `Users.tsx` (as linhas não cobertas são o envio do formulário e a exclusão: RF08/RF09 e exclusão, fora do escopo desta atividade)
+- Resultado da sabotagem manual (frontend): 4 de 4 sabotagens detectadas
+
+| Sabotagem em `Users.tsx` | Requisito | Testes que falharam |
+|--------------------------|-----------|---------------------|
+| Remover `setShowForm(false)` de `handleCancel` | RF05 | `fecha o formulário ao clicar em "Cancelar"` |
+| Trocar o texto `'Criar'` por `'Salvar'` | RF04 | `exibe os campos Nome e Email e o botão Criar ao clicar em "Adicionar Usuário"` |
+| Trocar `user.tasks?.length \|\| 0` por `1` | RF02 | `exibe nome, email e 2 tarefa(s) na linha de Ana Souza` e `exibe nome, email e 0 tarefa(s) na linha de Carla Dias` |
+| Alterar a mensagem de erro de carregamento | RF03 | `exibe mensagem de erro quando a API falha` (teste de referência) |
+
+As sabotagens foram aplicadas uma por vez em uma cópia do frontend fora do repositório, de
+modo que `src/` não foi alterado.
+
+## 5. Defeitos encontrados (divergências entre especificação e código)
+
+| Regra | Comportamento especificado | Comportamento observado | Teste que evidencia |
+|-------|----------------------------|-------------------------|---------------------|
+| — | Nenhum defeito encontrado para RF01, RF02, RF04, RF05, RF06 e RF07 | — | — |
