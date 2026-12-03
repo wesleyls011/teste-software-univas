@@ -262,3 +262,84 @@ que `src/` não foi alterado.
 | API05 / RN01 / RN04 | `COMPLETED` → `PENDING` responde `400` e a tarefa permanece `COMPLETED` | Responde `200` e grava `PENDING` | `recusa COMPLETED → PENDING com 400 e mantém a tarefa inalterada no banco` (`it.fails`) |
 | API05 | `PUT /api/tasks/inexistente` responde `404` | Responde `500` | `responde 404 ao alterar uma tarefa inexistente` (`it.fails`) |
 | RF09 | Com `409`, a mensagem "Email já cadastrado" é exibida | A mensagem não é exibida (o componente mostra uma mensagem genérica de erro ao salvar) | `exibe a mensagem "Email já cadastrado" quando a API responde 409` (`it.fails`) |
+
+---
+
+# Aula 13 — Testes E2E
+
+**Ferramenta de IA utilizada:** Claude Code (prompt direto, sem os agentes do Playwright)
+**Jornadas testadas:** obrigatórias J03, J04, J05 e J06; complementares J07 e J08 (`frontend/tests/e2e/`)
+
+## 1. Tabela de casos (elaborada antes de usar a IA)
+
+| # | Jornada | Preparação (API) | Passos do usuário | Resultado visível | Após recarregar |
+|---|---------|------------------|-------------------|-------------------|-----------------|
+| 1 | J03 | Usuário com nome e email únicos | Clicar em "Editar" na linha, alterar Nome, clicar em "Atualizar" | Linha exibe o novo nome; nome anterior não aparece | Novo nome aparece; nome anterior não aparece |
+| 2 | J04 | Usuário com email único | Clicar em "Excluir" na linha e confirmar | Linha removida da lista | Usuário não aparece |
+| 3 | J04 | Usuário com email único | Clicar em "Excluir" na linha e cancelar | Linha permanece | Usuário aparece |
+| 4 | J05 | — (registrar para limpeza a categoria criada pela tela) | "Adicionar Categoria", preencher Nome e Descrição, "Criar" | Formulário fechado; categoria na lista com a descrição | Categoria aparece |
+| 5 | J05 | Categoria com nome único | "Editar" na linha, alterar Nome, "Atualizar" | Novo nome na lista; nome anterior não aparece | Novo nome aparece; nome anterior não aparece |
+| 6 | J05 | Categoria com nome único | "Excluir" na linha e confirmar | Linha removida | Categoria não aparece |
+| 7 | J05 | Categoria com nome único | "Excluir" na linha e cancelar | Linha permanece | Categoria aparece |
+| 8 | J06 | Usuário, categoria e 1 tarefa nessa categoria | "Excluir" na linha da categoria e confirmar | Mensagem de erro; categoria permanece | Categoria aparece |
+| 9 | J07 | Usuário com email único | "Adicionar Usuário", preencher Nome e o mesmo Email, "Criar" | Mensagem "Email já cadastrado" | — |
+| 10 | J08 | Usuário, categoria e tarefa com status `COMPLETED` | "Editar" na linha da tarefa, Status = "Pendente", "Atualizar" | Alteração recusada | Linha da tarefa exibe `COMPLETED` |
+
+## 2. Prompt utilizado
+
+```
+Contexto: jornadas J03, J04, J05, J06, J07 e J08 de docs/especificacao.md, telas /users,
+/categories e /tasks. A aplicação está em execução (docker compose).
+Tarefa: escreva os testes E2E em frontend/tests/e2e/UsersEdit.e2e.spec.ts (J03),
+UsersDelete.e2e.spec.ts (J04), Categories.e2e.spec.ts (J05 e J06),
+UsersDuplicateEmail.e2e.spec.ts (J07) e Tasks.e2e.spec.ts (J08).
+Casos obrigatórios (definidos por mim): a tabela da seção 1 (Aula 13), com preparação,
+passos do usuário, resultado visível e após recarregar.
+Restrições: siga o AGENTS.md (seção Testes E2E). Use a fixture dados, getByRole/getByLabel
+e page.once('dialog'). Sem waitForTimeout. Não altere src/ nem a configuração.
+Um teste que segue a jornada e falha não pode ser alterado para passar: registre o
+defeito e marque com test.fail().
+Saída: execute npm run test:e2e e relacione cada teste a uma linha da tabela.
+```
+
+## 3. Revisão do teste gerado
+
+| Problema encontrado no teste gerado | Ajuste solicitado ou realizado |
+|-------------------------------------|--------------------------------|
+| J08: `getByLabel('Status:')` não encontra o campo (o `<label>` da tela de Tarefas não está associado ao `<select>`), e o teste parava por timeout antes de chegar à jornada. | Localizador corrigido (ajuste de localizador, como o healer pode fazer): `getByRole('combobox').filter({ has: getByRole('option', { name: 'Concluída' }) })`. Asserção e valor esperado mantidos. Depois disso o teste falhou pelo motivo da jornada: após recarregar a tarefa aparece `PENDING` (defeito). |
+| J05 (cadastro e edição): `getByLabel('Nome:')` não encontra o campo, porque os rótulos da tela de Categorias não estão associados aos campos. Não há localizador por papel ou rótulo que distinga Nome de Descrição (ambos `textbox` sem nome acessível), e CSS/posição não são permitidos. | Divergência com o RNF01: registrada como defeito e testes marcados com `test.fail()`. |
+| Com `test.fail()`, os testes de J05 ainda eram reportados como falha, porque o Playwright não considera timeout (30 s no `fill`) uma falha esperada. | Incluída antes do `fill` a asserção com espera automática `await expect(page.getByLabel('Nome:')).toBeVisible()` (verifica o RNF01). A falha passou a ser uma asserção (5 s). |
+| J06 preparava o email com `Date.now()` escrito à mão. | Trocado por `emailUnico('j06')` da fixture. |
+
+Sinais de alerta verificados: sem `waitForTimeout`; sem seletores CSS/`nth`; nenhum teste depende do
+seed, da quantidade de registros ou de dados de outro teste (valores com `unico()`/`emailUnico()`);
+categoria criada pela tela registrada com `registrarCategoriaPorNome`; sem `{ force: true }`,
+`timeout` ou `retries` alterados; `playwright.config.ts` e `src/` não alterados; nenhum valor
+esperado alterado.
+
+## 4. Resultados
+
+- Testes criados: 10 | aprovados: 6 | reprovados: 4 (marcados com `test.fail()`: J05 cadastro, J05 edição, J07 e J08)
+  - suíte completa (com J01 e J02 de referência): 14 testes, todos com o resultado esperado
+- Estabilidade (`npx playwright test --repeat-each=5`): 70 de 70 execuções com o resultado esperado; nenhum teste intermitente
+- Resultado da sabotagem controlada: 4 de 4 detectadas
+
+| Sabotagem | Jornada | Testes que falharam |
+|-----------|---------|---------------------|
+| Remover `fetchUsers()` após salvar (`Users.tsx`) | J02, J03 | `J02 — cria um usuário pela tela e ele continua na lista após recarregar`; `J03 — altera o nome pela tela e o novo nome continua na lista após recarregar` |
+| Trocar o texto do link "Categorias" (`App.tsx`) | J01 | `J01 — leva do Dashboard à tela de Categorias` |
+| Ignorar o `window.confirm` na exclusão (`Users.tsx`) | J04 (caso 2) | `J04 — mantém o usuário ao cancelar a confirmação, inclusive após recarregar` |
+| Remover a checagem `canDeleteCategory` (backend) | J06 | `J06 — exibe erro ao excluir uma categoria com tarefas e ela permanece após recarregar` |
+
+As sabotagens foram aplicadas uma por vez em cópias do frontend e do backend fora do repositório,
+executadas em outras portas (`E2E_BASE_URL` e `E2E_API_URL`), de modo que `src/` não foi alterado.
+Antes das sabotagens, as cópias sem alteração produziram o mesmo resultado da aplicação no Docker.
+
+## 5. Defeitos encontrados (divergências entre especificação e código)
+
+| Regra | Comportamento especificado | Comportamento observado | Teste que evidencia |
+|-------|----------------------------|-------------------------|---------------------|
+| RNF01 / J05 | Na tela de Categorias, os campos Nome e Descrição são localizáveis pelo rótulo | `getByLabel('Nome:')` não encontra o campo; não é possível concluir o cadastro e a edição de categoria seguindo a jornada | `J05 — cria uma categoria pela tela...` e `J05 — altera o nome pela tela...` (`test.fail()`) |
+| RNF01 | Na tela de Tarefas, os campos são localizáveis pelo rótulo | `getByLabel('Status:')` não encontra o campo | Observado na revisão do teste de J08 |
+| RF09 / API01 / J07 | Mensagem "Email já cadastrado" ao cadastrar email existente | A mensagem não é exibida | `J07 — exibe "Email já cadastrado" ao cadastrar um usuário com email existente` (`test.fail()`) |
+| RN01 / API05 / J08 | Alteração de `COMPLETED` para Pendente é recusada; após recarregar, `COMPLETED` | A alteração é aceita; após recarregar a tarefa aparece como `PENDING` | `J08 — recusa alterar uma tarefa Concluída para Pendente e mantém COMPLETED após recarregar` (`test.fail()`) |
