@@ -156,3 +156,109 @@ modo que `src/` não foi alterado.
 | Regra | Comportamento especificado | Comportamento observado | Teste que evidencia |
 |-------|----------------------------|-------------------------|---------------------|
 | — | Nenhum defeito encontrado para RF01, RF02, RF04, RF05, RF06 e RF07 | — | — |
+
+---
+
+# Aula 12 — Testes de integração
+
+**Ferramenta de IA utilizada:** Claude Code
+**Unidades testadas:** backend — API03, API04 e API05 (`backend/tests/integration/`); frontend — RF08 e RF09 do componente `Users` (`frontend/tests/integration/`)
+
+## 1. Tabela de casos (elaborada antes de usar a IA)
+
+### Backend (Supertest + PostgreSQL de teste)
+
+| # | Contrato | Estado inicial | Requisição | Resposta esperada | Efeito no banco |
+|---|----------|----------------|------------|-------------------|-----------------|
+| 1 | API03 | Categoria sem tarefas | `DELETE /api/categories/:id` | `200`, `success: true` | Categoria removida |
+| 2 | API03 | Categoria com 1 tarefa | `DELETE /api/categories/:id` | `400`, `success: false` | Categoria e tarefa mantidas |
+| 3 | API03 | Uma categoria qualquer | `DELETE /api/categories/inexistente` | `404`, `success: false` | Nenhum (1 categoria continua) |
+| 4 | API04 | Nenhuma categoria | `POST /api/categories` `{ name: "Estudos" }` | `201`, `success: true` | Categoria criada |
+| 5 | API04 | Categoria `"trabalho"` | `POST /api/categories` `{ name: "trabalho" }` | `409`, `success: false` | Nenhuma categoria criada |
+| 6 | API04 | Categoria `" trabalho "` | `POST /api/categories` `{ name: "Trabalho" }` | `409` | Nenhuma categoria criada |
+| 7 | API05 | Tarefa `PENDING` | `PUT /api/tasks/:id` `{ status: "IN_PROGRESS" }` | `200`, `data.status = IN_PROGRESS` | Status gravado `IN_PROGRESS` |
+| 8 | API05 | Tarefa `COMPLETED` | `PUT /api/tasks/:id` `{ status: "PENDING" }` | `400`, `success: false` | Tarefa permanece `COMPLETED` |
+| 9 | API05 | Uma tarefa qualquer | `PUT /api/tasks/inexistente` | `404`, `success: false` | Nenhum (1 tarefa continua) |
+| 10 | API02 | Ana com 1 tarefa, Bruno sem tarefas | `GET /api/users` | `200`, `count: 2`, Ana com `tasks` de 1 item, Bruno com `tasks: []` | Nenhum (caso incluído após sabotagem não detectada, ver seção 4) |
+
+### Frontend (Testing Library + MSW)
+
+| # | Requisito | Estado inicial (handler MSW) | Ação do usuário | Resultado esperado | Corpo da requisição |
+|---|-----------|------------------------------|-----------------|--------------------|---------------------|
+| 11 | RF08 / API01 | `GET` devolve Ana; `POST` responde `201` e passa a incluir o novo usuário no `GET` | Abrir, digitar "Bruno Lima" e "bruno@email.com", clicar em "Criar" | Formulário fechado; lista recarregada exibe Bruno | `{ name: "Bruno Lima", email: "bruno@email.com" }` |
+| 12 | RF09 / API01 | `GET` devolve Ana; `POST` responde `409` | Abrir, digitar "Outra Ana" e "ana@email.com", clicar em "Criar" | Mensagem "Email já cadastrado" | — |
+| 13 | RF09 / API01 | idem | idem | Formulário aberto com "Outra Ana" e "ana@email.com" | — |
+
+## 2. Prompt utilizado
+
+Backend:
+
+```
+Contexto: rotas DELETE /api/categories/:id, POST /api/categories e PUT /api/tasks/:id,
+contratos API03, API04 e API05 e regras RN01, RN02 e RN03 de docs/especificacao.md.
+Tarefa: escreva testes de integração em backend/tests/integration/categories.int.test.ts
+e backend/tests/integration/tasks.int.test.ts.
+Casos obrigatórios (definidos por mim): casos 1 a 9 da tabela de backend da seção 1
+(Aula 12), com estado inicial, resposta esperada e efeito no banco.
+Restrições: siga o AGENTS.md (seção Testes de integração). Use request(app) e os helpers
+de helpers/db.ts. Não use vi.mock. Não altere src/.
+Saída: execute npm run test:integration e relacione cada teste a uma linha da tabela.
+```
+
+Frontend:
+
+```
+Contexto: componente frontend/src/components/Users.tsx, requisitos RF08 e RF09 e
+contrato API01 de docs/especificacao.md.
+Tarefa: escreva testes de integração em
+frontend/tests/integration/Users.create.int.test.tsx.
+Casos obrigatórios (definidos por mim): casos 11 a 13 da tabela de frontend da seção 1
+(Aula 12).
+Restrições: siga o AGENTS.md (seção Testes de integração). Simule a API com MSW
+(server.use(http...)), no formato { success, data } do contrato; não use vi.spyOn(api).
+Verifique o corpo da requisição recebida pelo handler. Use getByRole/getByLabelText e
+userEvent. Não altere src/.
+Saída: execute npm run test:integration e relacione cada teste a uma linha da tabela.
+```
+
+## 3. Revisão do teste gerado
+
+| Problema encontrado no teste gerado | Ajuste solicitado ou realizado |
+|-------------------------------------|--------------------------------|
+| Os testes de 404 (casos 3 e 9) falharam: a API respondeu `500`. Os testes seguem o contrato, logo é defeito, não erro de teste. | Testes mantidos sem alterar o valor esperado, marcados com `it.fails` e com comentário indicando o contrato violado. |
+| Um `it.fails` também passaria se o teste falhasse por outro motivo (ex.: banco fora do ar). | Cada `it.fails` foi executado temporariamente como `it` para confirmar o motivo da falha: caso 3 `expected 500 to be 404`; caso 6 `expected 201 to be 409`; caso 8 `expected 200 to be 400`; caso 9 `expected 500 to be 404`; caso 12 mensagem "Email já cadastrado" não encontrada. |
+| Frontend: sem `globals` no Vitest, a Testing Library não desmonta o componente entre os testes (mesmo problema da Aula 11). | `afterEach(cleanup)` no arquivo de teste. |
+| Caso 13: para esperar a resposta do `POST` antes de verificar o formulário, o teste aguarda uma mensagem de erro com `findByText(/erro\|cadastrado/i)`. É uma espera, não a asserção principal. | Mantido; as asserções do caso são os valores dos campos e o botão "Criar". |
+| A sabotagem "remover `include: { tasks }` de `getUsers`" não foi detectada (nenhum teste verificava `tasks` em `GET /api/users`). | Novo caso 10 (API02) em `backend/tests/integration/users.list.int.test.ts`. |
+
+Sinais de alerta verificados: sem `vi.mock` do Prisma nem `vi.spyOn(api)`; status, corpo e efeito
+no banco verificados; cada teste cria o próprio cenário (`resetDb()` no `beforeEach`);
+`testDatabase.ts` não alterado (banco `teste_software_test_db`); handlers do MSW no formato do
+contrato; corpo do `POST` verificado com `await request.json()`; `git status` sem alterações em `src/`.
+
+## 4. Resultados
+
+- Testes criados: 13 (backend 10, frontend 3) | aprovados: 8 | reprovados: 5 (marcados com `it.fails`)
+  - backend (com o teste de referência `users.int.test.ts`): 8 aprovados, 4 `it.fails`
+  - frontend (com o teste de referência `Users.load.int.test.tsx`): 3 aprovados, 1 `it.fails`
+- Resultado da sabotagem manual: 4 de 4 detectadas (a 3ª somente após incluir o caso 10)
+
+| Sabotagem | Arquivo | Regra | Testes que falharam |
+|-----------|---------|-------|---------------------|
+| Remover a checagem `canDeleteCategory` | `categoryController.ts` | API03 | `responde 400 ao excluir uma categoria com 1 tarefa e mantém categoria e tarefa no banco` |
+| Trocar o status `409` por `400` | `userController.ts` | API01 | `responde 409 ao repetir um email já cadastrado` (teste de referência) |
+| Remover `include: { tasks: ... }` de `getUsers` | `userController.ts` | API02 | Nenhum na 1ª execução. Após incluir o caso 10: `responde 200 e cada usuário traz a lista tasks (vazia quando não houver tarefas)` |
+| Remover `fetchUsers()` após salvar | `Users.tsx` | RF08 | `envia Nome e Email no POST, fecha o formulário e exibe o novo usuário na lista recarregada` |
+
+As sabotagens foram aplicadas uma por vez em uma cópia do projeto fora do repositório, de modo
+que `src/` não foi alterado.
+
+## 5. Defeitos encontrados (divergências entre especificação e código)
+
+| Regra | Comportamento especificado | Comportamento observado | Teste que evidencia |
+|-------|----------------------------|-------------------------|---------------------|
+| API03 | `DELETE /api/categories/inexistente` responde `404` | Responde `500` | `responde 404 ao excluir uma categoria inexistente` (`it.fails`) |
+| API04 / RN03 | `POST` com `"Trabalho"` quando existe `" trabalho "` responde `409` e não cria categoria | Responde `201` e cria a categoria | `responde 409 para "Trabalho" quando já existe " trabalho " e não cria outra` (`it.fails`) |
+| API05 / RN01 / RN04 | `COMPLETED` → `PENDING` responde `400` e a tarefa permanece `COMPLETED` | Responde `200` e grava `PENDING` | `recusa COMPLETED → PENDING com 400 e mantém a tarefa inalterada no banco` (`it.fails`) |
+| API05 | `PUT /api/tasks/inexistente` responde `404` | Responde `500` | `responde 404 ao alterar uma tarefa inexistente` (`it.fails`) |
+| RF09 | Com `409`, a mensagem "Email já cadastrado" é exibida | A mensagem não é exibida (o componente mostra uma mensagem genérica de erro ao salvar) | `exibe a mensagem "Email já cadastrado" quando a API responde 409` (`it.fails`) |
